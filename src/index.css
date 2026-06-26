@@ -27,8 +27,8 @@
 
 *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
 html { font-size: 16px; -webkit-font-smoothing: antialiased; }
-body { font-family: var(--font); background: var(--bg-app); color: var(--text-primary); min-height: 100vh; overflow: hidden; }
-#root { width: 100%; height: 100vh; }
+body { font-family: var(--font); background: var(--bg-app); color: var(--text-primary); min-height: 100vh; min-height: 100dvh; overflow: hidden; }
+#root { width: 100%; height: 100vh; height: 100dvh; overflow: hidden; }
 
 ::-webkit-scrollbar { width: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
@@ -39,7 +39,7 @@ body { font-family: var(--font); background: var(--bg-app); color: var(--text-pr
    ============================================= */
 
 .auth-page {
-  height: 100vh; display: flex; align-items: center; justify-content: center;
+  height: 100vh; height: 100dvh; display: flex; align-items: center; justify-content: center;
   background: var(--bg-app);
 }
 .auth-card {
@@ -86,12 +86,12 @@ body { font-family: var(--font); background: var(--bg-app); color: var(--text-pr
    WHATSAPP LAYOUT
    ============================================= */
 
-.wa-app { display: flex; width: 100%; height: 100vh; background: var(--bg-app); position: relative; }
+.wa-app { display: flex; width: 100%; height: 100vh; height: 100dvh; background: var(--bg-app); position: relative; overflow: hidden; }
 
 /* ─── SIDEBAR ──────────────────────────────── */
 
 .wa-sidebar {
-  width: 340px; min-width: 280px; height: 100vh; display: flex; flex-direction: column;
+  width: 340px; min-width: 280px; height: 100vh; height: 100dvh; display: flex; flex-direction: column;
   background: var(--bg-sidebar); border-right: 1px solid var(--border); flex-shrink: 0;
 }
 .wa-sidebar--hidden { display: none; }
@@ -169,14 +169,14 @@ body { font-family: var(--font); background: var(--bg-app); color: var(--text-pr
 /* ─── SELF PROFILE PANEL ──────────────────── */
 
 .wa-profile-panel {
-  width: 340px; min-width: 280px; height: 100vh; display: flex; flex-direction: column;
+  width: 340px; min-width: 280px; height: 100vh; height: 100dvh; display: flex; flex-direction: column;
   background: var(--bg-sidebar); border-right: 1px solid var(--border); flex-shrink: 0;
   position: absolute; left: 0; top: 0; z-index: 10;
 }
 
 /* Contact profile panel — right side */
 .wa-contact-panel {
-  width: 340px; min-width: 280px; height: 100vh; display: flex; flex-direction: column;
+  width: 340px; min-width: 280px; height: 100vh; height: 100dvh; display: flex; flex-direction: column;
   background: var(--bg-sidebar); border-left: 1px solid var(--border); flex-shrink: 0;
 }
 
@@ -242,7 +242,7 @@ body { font-family: var(--font); background: var(--bg-app); color: var(--text-pr
 /* ─── CHAT PANEL ───────────────────────────── */
 
 .wa-chat {
-  flex: 1; display: flex; flex-direction: column; height: 100vh; background: var(--bg-chat);
+  flex: 1; display: flex; flex-direction: column; height: 100vh; height: 100dvh; background: var(--bg-chat);
 }
 
 .wa-chat__empty {
@@ -331,20 +331,23 @@ body { font-family: var(--font); background: var(--bg-app); color: var(--text-pr
 
 /* ─── Mobile (≤768px) ──────────────────────── */
 @media (max-width: 768px) {
+  /* Use fixed positioning so app fills exact visible area */
   .wa-app {
+    position: fixed; inset: 0;
+    width: 100%; height: 100%;
     flex-direction: column;
   }
 
   /* Sidebar full width by default */
   .wa-sidebar {
-    width: 100%; min-width: unset; height: 100vh;
-    position: absolute; top: 0; left: 0; z-index: 5;
+    width: 100%; min-width: unset; height: 100%;
+    position: absolute; inset: 0; z-index: 5;
   }
 
-  /* Chat full width but hidden when no active chat */
+  /* Chat full width but behind sidebar when no active chat */
   .wa-chat {
-    width: 100%; height: 100vh;
-    position: absolute; top: 0; left: 0; z-index: 4;
+    width: 100%; height: 100%;
+    position: absolute; inset: 0; z-index: 4;
   }
 
   /* When chat is active on mobile: show chat, hide sidebar */
@@ -356,11 +359,12 @@ body { font-family: var(--font); background: var(--bg-app); color: var(--text-pr
 
   /* Profile panels full width on mobile */
   .wa-profile-panel {
-    width: 100%; min-width: unset; z-index: 20;
+    width: 100%; min-width: unset; height: 100%;
+    position: fixed; inset: 0; z-index: 20;
   }
   .wa-contact-panel {
-    width: 100%; min-width: unset;
-    position: absolute; top: 0; right: 0; z-index: 15; height: 100vh;
+    width: 100%; min-width: unset; height: 100%;
+    position: fixed; inset: 0; z-index: 15;
   }
 
   /* Smaller chat padding on mobile */
