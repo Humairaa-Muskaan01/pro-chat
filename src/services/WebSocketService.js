@@ -1,6 +1,14 @@
 import { Client } from '@stomp/stompjs';
 
-const WEBSOCKET_URL = import.meta.env.VITE_WS_URL;
+const DEFAULT_WS_URL = 'wss://chat-backend-ftp1.onrender.com/ws';
+
+function getWebSocketUrl() {
+  if (import.meta.env.DEV && typeof window !== 'undefined') {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${window.location.host}/ws`;
+  }
+  return import.meta.env.VITE_WS_URL || DEFAULT_WS_URL;
+}
 
 let stompClient = null;
 
@@ -8,7 +16,7 @@ let stompClient = null;
  * Connect to WebSocket with JWT.
  *
  * STOMP CONNECT header: Authorization: Bearer <token>
- * JwtChannelInterceptor extracts "username" claim → principal
+ * JwtChannelInterceptor extracts "username" claim -> principal
  * Also calls presenceService.userConnected(username) on CONNECT
  *
  * Subscribe: /user/queue/messages
@@ -24,7 +32,7 @@ export function connect(token, onMessageReceived, onConnect, onDisconnect, onErr
   }
 
   const client = new Client({
-    brokerURL: WEBSOCKET_URL,
+    brokerURL: getWebSocketUrl(),
     connectHeaders: {
       Authorization: `Bearer ${token}`,
     },

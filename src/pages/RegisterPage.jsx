@@ -1,26 +1,40 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import { useNavigate, Link } from 'react-router-dom';
+import { PulseLogo, IconEye, IconEyeOff, IconSun, IconMoon, IconShieldCheck } from '../components/Icons';
 
 export default function RegisterPage() {
   const { register } = useAuth();
+  const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
 
   const [userName, setUserName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
   const [generalError, setGeneralError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [slowNotice, setSlowNotice] = useState(false);
+
+  useEffect(() => {
+    if (!loading) {
+      setSlowNotice(false);
+      return;
+    }
+    const timer = setTimeout(() => setSlowNotice(true), 4000);
+    return () => clearTimeout(timer);
+  }, [loading]);
 
   const validate = () => {
     const e = {};
-    if (!userName.trim()) e.userName = 'Name is required';
+    if (!userName.trim()) e.userName = 'Username is required';
     else if (userName.trim().length < 5 || userName.trim().length > 30)
       e.userName = 'Must be 5–30 characters';
     if (!email.trim()) e.email = 'Email is required';
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
-      e.email = 'Invalid email';
+      e.email = 'Please enter a valid email address';
     if (!password) e.password = 'Password is required';
     else if (password.length < 8 || password.length > 20)
       e.password = 'Must be 8–20 characters';
@@ -48,68 +62,160 @@ export default function RegisterPage() {
           setGeneralError('Registration failed');
       }
     } catch {
-      setGeneralError('Network error — is the server running?');
+      setGeneralError('Could not reach the server. If it just woke up, please try again in a few seconds.');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="auth-page">
-      <div className="auth-card">
-        <div className="auth-card__header">
-          <svg className="auth-card__logo" viewBox="0 0 39 39" width="39" height="39">
-            <path fill="#00a884" d="M10.7 32.8l.6.3c2.5 1.5 5.3 2.2 8.1 2.2 8.8 0 16-7.2 16-16 0-4.2-1.7-8.3-4.7-11.3s-7-4.7-11.3-4.7c-8.8 0-16 7.2-15.9 16.1 0 3 .9 5.9 2.4 8.4l.4.6-1.5 5.7 5.9-1.3z"/>
-            <path fill="#fff" d="M32.4 6.4C29 2.9 24.3 1 19.5 1 9.3 1 1.1 9.3 1.2 19.4c0 3.2.9 6.3 2.4 9.1L1 38l9.7-2.5c2.7 1.5 5.7 2.2 8.7 2.2 10.1 0 18.3-8.3 18.3-18.4 0-4.9-1.9-9.5-5.3-12.9zM19.5 34.6c-2.7 0-5.4-.7-7.7-2.1l-.6-.3-5.8 1.5 1.5-5.7-.4-.6c-1.6-2.5-2.4-5.4-2.4-8.3C4.2 11 11.3 4 19.5 4c4 0 7.7 1.5 10.5 4.3s4.3 6.5 4.3 10.5c0 8.2-7.1 15.8-14.8 15.8z"/>
-            <path fill="#00a884" d="M28.2 23.1l-2.6-1.3c-.3-.2-.7-.2-1 .1l-1.2 1.3c-.2.2-.5.3-.8.2-1.7-.7-5-3.2-6.4-5.6-.1-.3-.1-.6.1-.8l1-1.2c.2-.3.3-.6.2-.9l-1.2-2.8c-.2-.4-.6-.6-1-.5-1.4.3-2.7 1.4-2.9 2.8-.3 2.4.8 5.3 3.9 8.3 3.7 3.6 7.2 4.5 9.5 3.8 1.4-.4 2.4-1.8 2.6-3.2.1-.4-.1-.8-.5-1z"/>
-          </svg>
-          <h1 className="auth-card__title">ChatPulse</h1>
-        </div>
-        <p className="auth-card__subtitle">Create your account</p>
+    <div className="cp-auth-shell">
+      <div className="cp-auth-bg" aria-hidden="true">
+        <div className="cp-auth-orb cp-auth-orb--one" />
+        <div className="cp-auth-orb cp-auth-orb--two" />
+      </div>
 
-        {generalError && <div className="auth-error">{generalError}</div>}
+      <button
+        type="button"
+        className="cp-theme-fab"
+        onClick={toggleTheme}
+        aria-label="Toggle theme"
+        title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+      >
+        {theme === 'dark' ? <IconSun size={18} /> : <IconMoon size={18} />}
+      </button>
 
-        <form className="auth-form" onSubmit={handleSubmit}>
-          <div className="auth-field">
-            <label htmlFor="reg-name">Username</label>
-            <input
-              id="reg-name" type="text" placeholder="Choose a username"
-              value={userName} onChange={(e) => setUserName(e.target.value)}
-              autoFocus autoComplete="username" maxLength={30}
-              className={fieldErrors.userName || fieldErrors.username ? 'error' : ''}
-            />
-            {(fieldErrors.userName || fieldErrors.username) && (
-              <span className="field-error">{fieldErrors.userName || fieldErrors.username}</span>
-            )}
+      <div className="cp-auth-container">
+        <section className="cp-auth-showcase">
+          <div className="cp-brand">
+            <PulseLogo size={38} />
+            <div>
+              <span className="cp-brand__name">Pro-Chat</span>
+              <span className="cp-brand__tag">Real-Time Messaging</span>
+            </div>
           </div>
-          <div className="auth-field">
-            <label htmlFor="reg-email">Email</label>
-            <input
-              id="reg-email" type="email" placeholder="you@example.com"
-              value={email} onChange={(e) => setEmail(e.target.value)}
-              autoComplete="email"
-              className={fieldErrors.email ? 'error' : ''}
-            />
-            {fieldErrors.email && <span className="field-error">{fieldErrors.email}</span>}
-          </div>
-          <div className="auth-field">
-            <label htmlFor="reg-pw">Password</label>
-            <input
-              id="reg-pw" type="password" placeholder="8–20 characters"
-              value={password} onChange={(e) => setPassword(e.target.value)}
-              autoComplete="new-password" maxLength={20}
-              className={fieldErrors.password ? 'error' : ''}
-            />
-            {fieldErrors.password && <span className="field-error">{fieldErrors.password}</span>}
-          </div>
-          <button className="auth-btn" type="submit" disabled={loading}>
-            {loading ? 'Creating…' : 'Create Account'}
-          </button>
-        </form>
 
-        <p className="auth-footer">
-          Already have an account? <Link to="/login">Sign in</Link>
-        </p>
+          <div className="cp-showcase-copy">
+            <h1>Claim your handle and start chatting in seconds.</h1>
+            <p>
+              Set up your profile, discover teammates or friends by username, and exchange instant
+              real-time messages across desktop and mobile.
+            </p>
+          </div>
+
+          <div className="cp-feature-pills">
+            <div className="cp-feature-pill">
+              <span className="cp-feature-dot" />
+              <span>Instant User Search</span>
+            </div>
+            <div className="cp-feature-pill">
+              <span className="cp-feature-dot" />
+              <span>Custom Profile & Bio</span>
+            </div>
+            <div className="cp-feature-pill">
+              <span className="cp-feature-dot" />
+              <span>Live Online Indicators</span>
+            </div>
+          </div>
+
+          <div className="cp-showcase-footer">
+            <IconShieldCheck size={16} />
+            <span>Authenticated JWT sessions & encrypted transport</span>
+          </div>
+        </section>
+
+        <section className="cp-auth-panel">
+          <div className="cp-auth-panel__mobile-brand">
+            <PulseLogo size={34} />
+            <span className="cp-brand__name">Pro-Chat</span>
+          </div>
+
+          <div className="cp-auth-panel__head">
+            <h2>Create your account</h2>
+            <p>Choose a unique username to join Pro-Chat</p>
+          </div>
+
+          {generalError && <div className="cp-alert cp-alert--error">{generalError}</div>}
+          {slowNotice && !generalError && (
+            <div className="cp-alert cp-alert--success">
+              Waking up the backend server — first request may take up to a minute…
+            </div>
+          )}
+
+          <form className="cp-form" onSubmit={handleSubmit}>
+            <div className="cp-field">
+              <label htmlFor="reg-name">Username</label>
+              <input
+                id="reg-name"
+                type="text"
+                placeholder="5–30 characters"
+                value={userName}
+                onChange={(e) => setUserName(e.target.value)}
+                autoFocus
+                autoComplete="username"
+                maxLength={30}
+                className={fieldErrors.userName || fieldErrors.username ? 'is-error' : ''}
+              />
+              {(fieldErrors.userName || fieldErrors.username) && (
+                <span className="cp-field-error">{fieldErrors.userName || fieldErrors.username}</span>
+              )}
+            </div>
+
+            <div className="cp-field">
+              <label htmlFor="reg-email">Email</label>
+              <input
+                id="reg-email"
+                type="email"
+                placeholder="you@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                autoComplete="email"
+                className={fieldErrors.email ? 'is-error' : ''}
+              />
+              {fieldErrors.email && <span className="cp-field-error">{fieldErrors.email}</span>}
+            </div>
+
+            <div className="cp-field">
+              <label htmlFor="reg-pw">Password</label>
+              <div className="cp-input-wrap">
+                <input
+                  id="reg-pw"
+                  type={showPassword ? 'text' : 'password'}
+                  placeholder="8–20 characters"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="new-password"
+                  maxLength={20}
+                  className={fieldErrors.password ? 'is-error' : ''}
+                />
+                <button
+                  type="button"
+                  className="cp-input-eye"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? <IconEyeOff size={17} /> : <IconEye size={17} />}
+                </button>
+              </div>
+              {fieldErrors.password && <span className="cp-field-error">{fieldErrors.password}</span>}
+            </div>
+
+            <button className="cp-btn cp-btn--primary cp-btn--lg" type="submit" disabled={loading}>
+              {loading ? (
+                <span className="cp-btn__loading">
+                  <span className="cp-spinner" />
+                  Creating account…
+                </span>
+              ) : (
+                'Create Account'
+              )}
+            </button>
+          </form>
+
+          <p className="cp-auth-switch">
+            Already have an account? <Link to="/login">Sign in</Link>
+          </p>
+        </section>
       </div>
     </div>
   );

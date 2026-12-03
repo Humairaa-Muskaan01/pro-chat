@@ -1,161 +1,200 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import { connect, sendPrivateMessage, disconnect } from '../services/WebSocketService';
 import { searchUsers, getUserProfile, updateProfile } from '../services/UserService';
 import { getConversations, getMessages } from '../services/MessageService';
+import Avatar from '../components/Avatar';
+import {
+  PulseLogo,
+  IconSearch,
+  IconSend,
+  IconLogout,
+  IconArrowLeft,
+  IconClose,
+  IconEdit,
+  IconSun,
+  IconMoon,
+  IconInfo,
+  IconMessageCircle,
+  IconUser,
+} from '../components/Icons';
 
 export default function ChatPage() {
   const { user, token, profile, logout, refreshProfile } = useAuth();
+  const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
 
-  // ─── Connection ────────────────────────────────────────
+  // Connection state
   const [connected, setConnected] = useState(false);
   const [connError, setConnError] = useState('');
 
-  // ─── Conversations from API ────────────────────────────
-  // ConversationSummaryDto[]: { username, displayName, profilePictureUrl, lastMessage, lastMessageTime, online }
+  // Conversations & active thread
   const [conversations, setConversations] = useState([]);
   const [activeChat, setActiveChat] = useState(null);
 
-  // ─── Messages for active chat ──────────────────────────
-  // MessageDto[]: { senderUsername, recipientUsername, message, timestamp, chatType }
+  // Active thread messages
   const [messages, setMessages] = useState([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
 
-  // ─── Search ────────────────────────────────────────────
+  // User search
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
-  const [searching, setSearching] = useState(false);
+  const [searchLoading, setSearchLoading] = useState(false);
 
-  // ─── Input ─────────────────────────────────────────────
+  // Composer
   const [inputMsg, setInputMsg] = useState('');
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
   const searchTimerRef = useRef(null);
 
-  // ─── Profile Panel (self) ──────────────────────────────
+  // Self profile drawer
   const [showProfile, setShowProfile] = useState(false);
   const [editingProfile, setEditingProfile] = useState(false);
   const [profileForm, setProfileForm] = useState({ displayName: '', bio: '', profilePictureUrl: '' });
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileError, setProfileError] = useState('');
 
-  // ─── Contact Profile (other user) ──────────────────────
+  // Contact inspector drawer
   const [contactProfile, setContactProfile] = useState(null);
   const [showContactProfile, setShowContactProfile] = useState(false);
   const [contactProfileLoading, setContactProfileLoading] = useState(false);
 
-  // ─── LOAD CONVERSATIONS ON MOUNT ───────────────────────
   const loadConversations = useCallback(async () => {
     try {
       const data = await getConversations();
-      setConversations(data);
-    } catch { /* ignore */ }
+      setConversations(Array.isArray(data) ? data : []);
+    } catch {
+      /* ignore */
+    }
   }, []);
 
   useEffect(() => {
     if (token) loadConversations();
   }, [token, loadConversations]);
 
-  // ─── STOMP CONNECTION ─────────────────────────────────
+  const activeChatRef = useRef(activeChat);
+  useEffect(() => {
+    activeChatRef.current = activeChat;
+  }, [activeChat]);
+
+  const handleIncomingMessage = useCallback(
+    (msg) => {
+      const otherUser =
+        msg.senderUsername === user?.userName ? msg.recipientUsername : msg.senderUsername;
+
+      if (activeChatRef.current === otherUser) {
+        setMessages((prev) => {
+          const isDupe = prev.some(
+            (m) =>
+              m.timestamp === msg.timestamp &&
+              m.senderUsername === msg.senderUsername &&
+              m.message === msg.message
+          );
+          if (isDupe) return prev;
+          return [...prev, msg];
+        });
+      }
+
+      loadConversations();
+    },
+    [user?.userName, loadConversations]
+  );
+
+  const handleIncomingRef = useRef(handleIncomingMessage);
+  useEffect(() => {
+    handleIncomingRef.current = handleIncomingMessage;
+  }, [handleIncomingMessage]);
+
   useEffect(() => {
     if (!token) return;
     connect(
       token,
-      (msg) => {
-        // msg = MessageDto { senderUsername, recipientUsername, message, timestamp, chatType }
-        // Backend echoes sent messages back — append to current chat if relevant
-        setMessages((prev) => {
-          const otherUser =
-            msg.senderUsername === user?.userName
-              ? msg.recipientUsername
-              : msg.senderUsername;
-          // Only append if this message belongs to the active conversation
-          // We use a ref-like approach via functional update
-          return prev;
-        });
-
-        // We use a separate handler with a ref to activeChat
-        handleIncomingMessage(msg);
+      (msg) => handleIncomingRef.current(msg),
+      () => {
+        setConnected(true);
+        setConnError('');
       },
-      () => { setConnected(true); setConnError(''); },
-      () => { setConnected(false); },
-      (err) => { setConnError(err); setConnected(false); }
+      () => {
+        setConnected(false);
+      },
+      (err) => {
+        setConnError(err);
+        setConnected(false);
+      }
     );
     return () => disconnect();
   }, [token]);
 
-  // Use ref for activeChat so WebSocket callback always has latest value
-  const activeChatRef = useRef(activeChat);
-  useEffect(() => { activeChatRef.current = activeChat; }, [activeChat]);
-
-  const handleIncomingMessage = useCallback((msg) => {
-    const otherUser =
-      msg.senderUsername === user?.userName
-        ? msg.recipientUsername
-        : msg.senderUsername;
-
-    // If this message belongs to the active chat, append to messages
-    if (activeChatRef.current === otherUser) {
-      setMessages((prev) => {
-        // Avoid duplicates by checking timestamp + sender + message
-        const isDupe = prev.some(
-          (m) => m.timestamp === msg.timestamp && m.senderUsername === msg.senderUsername && m.message === msg.message
-        );
-        if (isDupe) return prev;
-        return [...prev, msg];
-      });
-    }
-
-    // Refresh conversation list to update lastMessage/lastTime/order
-    loadConversations();
-  }, [user?.userName, loadConversations]);
-
-  // ─── LOAD CHAT HISTORY ON ACTIVE CHAT CHANGE ──────────
   useEffect(() => {
-    if (!activeChat) { setMessages([]); return; }
+    if (!activeChat) {
+      setMessages([]);
+      return;
+    }
     let cancelled = false;
     setLoadingMessages(true);
     getMessages(activeChat)
-      .then((data) => { if (!cancelled) setMessages(data); })
-      .catch(() => { if (!cancelled) setMessages([]); })
-      .finally(() => { if (!cancelled) setLoadingMessages(false); });
-    return () => { cancelled = true; };
+      .then((data) => {
+        if (!cancelled) setMessages(Array.isArray(data) ? data : []);
+      })
+      .catch(() => {
+        if (!cancelled) setMessages([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingMessages(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [activeChat]);
 
-  // Auto-scroll
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  // Focus input on chat change
   useEffect(() => {
     if (activeChat && connected) inputRef.current?.focus();
   }, [activeChat, connected]);
 
-  // ─── SEARCH (debounced) ────────────────────────────────
+  useEffect(() => {
+    return () => {
+      if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    };
+  }, []);
+
   const handleSearchChange = (e) => {
     const q = e.target.value;
     setSearchQuery(q);
     if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
-    if (!q.trim()) { setSearchResults([]); setSearching(false); return; }
-    setSearching(true);
+    if (!q.trim()) {
+      setSearchResults([]);
+      setSearchLoading(false);
+      return;
+    }
+    setSearchLoading(true);
     searchTimerRef.current = setTimeout(async () => {
       try {
         const results = await searchUsers(q.trim());
-        setSearchResults(results);
+        setSearchResults(Array.isArray(results) ? results : []);
       } catch {
         setSearchResults([]);
+      } finally {
+        setSearchLoading(false);
       }
-    }, 300);
+    }, 280);
+  };
+
+  const clearSearch = () => {
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    setSearchQuery('');
+    setSearchResults([]);
+    setSearchLoading(false);
   };
 
   const selectSearchResult = (username) => {
     setActiveChat(username);
-    setSearchQuery('');
-    setSearchResults([]);
-    setSearching(false);
+    clearSearch();
     setShowContactProfile(false);
   };
 
@@ -164,7 +203,6 @@ export default function ChatPage() {
     setShowContactProfile(false);
   };
 
-  // ─── SEND MESSAGE ──────────────────────────────────────
   const handleSend = (e) => {
     e.preventDefault();
     const trimmed = inputMsg.trim();
@@ -172,38 +210,33 @@ export default function ChatPage() {
     sendPrivateMessage(activeChat, trimmed);
     setInputMsg('');
     inputRef.current?.focus();
-    // Do NOT manually add the message — wait for the WebSocket echo from backend
   };
 
-  // ─── SELF PROFILE ─────────────────────────────────────
   const openProfile = () => {
     setShowProfile(true);
     setEditingProfile(false);
     setProfileError('');
-    if (profile) {
-      setProfileForm({
-        displayName: profile.displayName || '',
-        bio: profile.bio || '',
-        profilePictureUrl: profile.profilePictureUrl || '',
-      });
-    }
+    setProfileForm({
+      displayName: profile?.displayName || '',
+      bio: profile?.bio || '',
+      profilePictureUrl: profile?.profilePictureUrl || '',
+    });
   };
 
   const startEditing = () => {
     setEditingProfile(true);
     setProfileError('');
-    if (profile) {
-      setProfileForm({
-        displayName: profile.displayName || '',
-        bio: profile.bio || '',
-        profilePictureUrl: profile.profilePictureUrl || '',
-      });
-    }
+    setProfileForm({
+      displayName: profile?.displayName || '',
+      bio: profile?.bio || '',
+      profilePictureUrl: profile?.profilePictureUrl || '',
+    });
   };
 
-  const saveProfile = async () => {
+  const saveProfile = async (e) => {
+    e.preventDefault();
     if (!profileForm.displayName.trim()) {
-      setProfileError('Display name is required');
+      setProfileError('Display name is required.');
       return;
     }
     setProfileSaving(true);
@@ -217,14 +250,17 @@ export default function ChatPage() {
       refreshProfile(data);
       setEditingProfile(false);
     } catch {
-      setProfileError('Failed to update profile');
+      setProfileError('Failed to update profile. Please try again.');
     } finally {
       setProfileSaving(false);
     }
   };
 
-  // ─── CONTACT PROFILE ──────────────────────────────────
   const openContactProfile = async (username) => {
+    if (showContactProfile && contactProfile?.username === username) {
+      setShowContactProfile(false);
+      return;
+    }
     setShowContactProfile(true);
     setContactProfileLoading(true);
     try {
@@ -237,311 +273,578 @@ export default function ChatPage() {
     }
   };
 
-  // ─── LOGOUT ────────────────────────────────────────────
-  const handleLogout = () => { logout(); navigate('/login', { replace: true }); };
-
-  // ─── HELPERS ───────────────────────────────────────────
-  const getInitial = (name) => name ? name[0].toUpperCase() : '?';
-  const getDisplayName = () => profile?.displayName || user?.userName || 'You';
-
-  // Render avatar with profile picture or initial
-  const renderAvatar = (picUrl, name, sizeClass = '') => {
-    if (picUrl) {
-      return <div className={`wa-avatar ${sizeClass}`}><img src={picUrl} alt={name} /></div>;
-    }
-    return <div className={`wa-avatar ${sizeClass}`}>{getInitial(name)}</div>;
+  const handleLogout = () => {
+    logout();
+    navigate('/login', { replace: true });
   };
 
-  // Find conversation data for a username
+  const selfName = profile?.displayName || user?.userName || 'You';
   const getConvData = (username) => conversations.find((c) => c.username === username);
+  const activeConv = activeChat ? getConvData(activeChat) : null;
+  const isSearchActive = searchQuery.trim().length > 0;
 
   return (
-    <div className={`wa-app ${activeChat ? 'wa-app--chat-active' : ''}`}>
-      {/* ─── SELF PROFILE PANEL (slides over sidebar) ─── */}
-      {showProfile && (
-        <aside className="wa-profile-panel">
-          <div className="wa-profile-panel__header">
-            <button className="wa-icon-btn" onClick={() => setShowProfile(false)}>
-              <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
-                <path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/>
-              </svg>
-            </button>
-            <span>Profile</span>
+    <div className={`cp-shell ${activeChat ? 'cp-shell--chat-open' : ''}`}>
+      {/* ── LEFT NAVIGATION RAIL ── */}
+      <nav className="cp-rail" aria-label="Workspace navigation">
+        <div className="cp-rail__top">
+          <div className="cp-rail__logo" title="Pro-Chat">
+            <PulseLogo size={32} />
           </div>
-          <div className="wa-profile-panel__body">
-            <div className="wa-profile-panel__avatar">
-              {profile?.profilePictureUrl
-                ? <img src={profile.profilePictureUrl} alt="Profile" />
-                : <div className="wa-avatar wa-avatar--large">{getInitial(profile?.displayName || user?.userName)}</div>
-              }
-            </div>
-            {editingProfile ? (
-              <div className="wa-profile-panel__form">
-                {profileError && <div className="wa-profile-panel__error">{profileError}</div>}
-                <div className="wa-profile-field">
-                  <label>Display Name</label>
-                  <input type="text" maxLength={100} value={profileForm.displayName}
-                    onChange={(e) => setProfileForm({ ...profileForm, displayName: e.target.value })}
-                    placeholder="Your display name" />
-                </div>
-                <div className="wa-profile-field">
-                  <label>Bio</label>
-                  <textarea maxLength={250} rows={3} value={profileForm.bio}
-                    onChange={(e) => setProfileForm({ ...profileForm, bio: e.target.value })}
-                    placeholder="About you" />
-                </div>
-                <div className="wa-profile-field">
-                  <label>Profile Picture URL</label>
-                  <input type="text" value={profileForm.profilePictureUrl}
-                    onChange={(e) => setProfileForm({ ...profileForm, profilePictureUrl: e.target.value })}
-                    placeholder="https://..." />
-                </div>
-                <div className="wa-profile-panel__actions">
-                  <button className="wa-btn wa-btn--outline" onClick={() => setEditingProfile(false)}>Cancel</button>
-                  <button className="wa-btn wa-btn--primary" onClick={saveProfile} disabled={profileSaving}>
-                    {profileSaving ? 'Saving…' : 'Save'}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="wa-profile-panel__info">
-                <div className="wa-profile-info-row">
-                  <span className="wa-profile-info-label">Display Name</span>
-                  <span className="wa-profile-info-value">{profile?.displayName || '—'}</span>
-                </div>
-                <div className="wa-profile-info-row">
-                  <span className="wa-profile-info-label">Username</span>
-                  <span className="wa-profile-info-value">@{profile?.username || user?.userName}</span>
-                </div>
-                <div className="wa-profile-info-row">
-                  <span className="wa-profile-info-label">Email</span>
-                  <span className="wa-profile-info-value">{profile?.email || user?.email}</span>
-                </div>
-                <div className="wa-profile-info-row">
-                  <span className="wa-profile-info-label">Bio</span>
-                  <span className="wa-profile-info-value">{profile?.bio || '—'}</span>
-                </div>
-                {profile?.createdAt && (
-                  <div className="wa-profile-info-row">
-                    <span className="wa-profile-info-label">Joined</span>
-                    <span className="wa-profile-info-value">{new Date(profile.createdAt).toLocaleDateString()}</span>
-                  </div>
-                )}
-                <button className="wa-btn wa-btn--primary wa-btn--full" onClick={startEditing}>Edit Profile</button>
-              </div>
-            )}
-          </div>
-        </aside>
-      )}
-
-      {/* ─── SIDEBAR ──────────────────────────────── */}
-      <aside className={`wa-sidebar ${showProfile ? 'wa-sidebar--hidden' : ''}`}>
-        {/* Header */}
-        <div className="wa-sidebar__header">
-          <div className="wa-sidebar__user" onClick={openProfile} style={{ cursor: 'pointer' }}>
-            {renderAvatar(profile?.profilePictureUrl, profile?.displayName || user?.userName, 'wa-avatar--self')}
-            <span className="wa-sidebar__username">{getDisplayName()}</span>
-          </div>
-          <button className="wa-icon-btn" onClick={handleLogout} title="Logout">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
-              <path d="M16 13v-2H7V8l-5 4 5 4v-3zM20 3H9c-1.1 0-2 .9-2 2v4h2V5h11v14H9v-4H7v4c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"/>
-            </svg>
+          <button
+            type="button"
+            className={`cp-rail__btn ${!showProfile ? 'is-active' : ''}`}
+            onClick={() => setShowProfile(false)}
+            title="Messages"
+            aria-label="Messages"
+          >
+            <IconMessageCircle size={20} />
+          </button>
+          <button
+            type="button"
+            className={`cp-rail__btn ${showProfile ? 'is-active' : ''}`}
+            onClick={openProfile}
+            title="Your Profile"
+            aria-label="Your Profile"
+          >
+            <IconUser size={20} />
           </button>
         </div>
 
-        {/* Search */}
-        <div className="wa-sidebar__search">
-          <div className="wa-search-box">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="#8696a0">
-              <path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/>
-            </svg>
-            <input type="text" placeholder="Search users…" value={searchQuery} onChange={handleSearchChange} />
+        <div className="cp-rail__bottom">
+          <div
+            className={`cp-conn-pill ${connected ? 'is-online' : connError ? 'is-error' : 'is-pending'}`}
+            title={connected ? 'WebSocket connected' : connError || 'Connecting to server…'}
+          >
+            <span className="cp-conn-pill__dot" />
+          </div>
+
+          <button
+            type="button"
+            className="cp-rail__btn"
+            onClick={toggleTheme}
+            title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            aria-label="Toggle theme"
+          >
+            {theme === 'dark' ? <IconSun size={19} /> : <IconMoon size={19} />}
+          </button>
+
+          <button
+            type="button"
+            className="cp-rail__avatar-btn"
+            onClick={openProfile}
+            title={`${selfName} — View profile`}
+          >
+            <Avatar src={profile?.profilePictureUrl} name={selfName} size="sm" isSelf />
+          </button>
+
+          <button
+            type="button"
+            className="cp-rail__btn cp-rail__btn--danger"
+            onClick={handleLogout}
+            title="Sign out"
+            aria-label="Sign out"
+          >
+            <IconLogout size={19} />
+          </button>
+        </div>
+      </nav>
+
+      {/* ── CONVERSATIONS SIDEBAR ── */}
+      <aside className="cp-sidebar">
+        <header className="cp-sidebar__header">
+          <div className="cp-sidebar__title-group">
+            <h1>Messages</h1>
+            {conversations.length > 0 && (
+              <span className="cp-badge">{conversations.length}</span>
+            )}
+          </div>
+          <div className="cp-sidebar__mobile-actions">
+            <button
+              type="button"
+              className="cp-icon-btn"
+              onClick={toggleTheme}
+              title="Toggle theme"
+              aria-label="Toggle theme"
+            >
+              {theme === 'dark' ? <IconSun size={18} /> : <IconMoon size={18} />}
+            </button>
+            <button
+              type="button"
+              className="cp-icon-btn"
+              onClick={openProfile}
+              title="Profile"
+              aria-label="Profile"
+            >
+              <Avatar src={profile?.profilePictureUrl} name={selfName} size="xs" isSelf />
+            </button>
+            <button
+              type="button"
+              className="cp-icon-btn cp-icon-btn--danger"
+              onClick={handleLogout}
+              title="Sign out"
+              aria-label="Sign out"
+            >
+              <IconLogout size={18} />
+            </button>
+          </div>
+        </header>
+
+        <div className="cp-sidebar__search">
+          <div className="cp-search-field">
+            <IconSearch size={16} />
+            <input
+              type="text"
+              placeholder="Search people by username…"
+              value={searchQuery}
+              onChange={handleSearchChange}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') clearSearch();
+              }}
+            />
+            {isSearchActive && (
+              <button
+                type="button"
+                className="cp-search-clear"
+                onClick={clearSearch}
+                aria-label="Clear search"
+              >
+                <IconClose size={14} />
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Search Results */}
-        {searching && searchQuery.trim() && (
-          <div className="wa-sidebar__list">
-            {searchResults.length === 0 ? (
-              <div className="wa-sidebar__empty">No users found</div>
+        <div className="cp-sidebar__status-bar">
+          <span className={`cp-status-chip ${connected ? 'is-online' : connError ? 'is-error' : ''}`}>
+            <span className="cp-status-chip__dot" />
+            {connected ? 'Live sync active' : connError ? 'Connection lost' : 'Connecting…'}
+          </span>
+        </div>
+
+        {isSearchActive ? (
+          <div className="cp-list" role="list">
+            <div className="cp-list__section-label">Search Results</div>
+            {searchLoading ? (
+              <div className="cp-list__empty">
+                <span className="cp-spinner cp-spinner--accent" />
+                <span>Searching users…</span>
+              </div>
+            ) : searchResults.length === 0 ? (
+              <div className="cp-list__empty">No users matched &ldquo;{searchQuery.trim()}&rdquo;</div>
             ) : (
               searchResults.map((u) => (
-                <div key={u.username} className="wa-contact" onClick={() => selectSearchResult(u.username)}>
-                  <div className="wa-avatar">{getInitial(u.username)}</div>
-                  <div className="wa-contact__info">
-                    <div className="wa-contact__row">
-                      <span className="wa-contact__name">{u.username}</span>
-                      <span className={`wa-online-dot ${u.online ? 'wa-online-dot--on' : ''}`} />
+                <button
+                  type="button"
+                  key={u.username}
+                  className={`cp-thread ${activeChat === u.username ? 'is-active' : ''}`}
+                  onClick={() => selectSearchResult(u.username)}
+                >
+                  <Avatar name={u.username} size="md" online={Boolean(u.online)} />
+                  <div className="cp-thread__body">
+                    <div className="cp-thread__top">
+                      <span className="cp-thread__name">@{u.username}</span>
+                      <span className={`cp-presence-tag ${u.online ? 'is-online' : ''}`}>
+                        {u.online ? 'Online' : 'Offline'}
+                      </span>
                     </div>
+                    {u.email && <p className="cp-thread__preview">{u.email}</p>}
                   </div>
-                </div>
+                </button>
               ))
             )}
           </div>
-        )}
-
-        {/* Conversation List from API */}
-        {!searching && (
-          <div className="wa-sidebar__list">
+        ) : (
+          <div className="cp-list" role="list">
             {conversations.length === 0 ? (
-              <div className="wa-sidebar__empty">Search for users to start chatting</div>
+              <div className="cp-list__empty cp-list__empty--card">
+                <IconMessageCircle size={26} />
+                <p>No conversations yet</p>
+                <span>Search for a username above to start a private chat.</span>
+              </div>
             ) : (
               conversations.map((conv) => (
-                <div
+                <button
+                  type="button"
                   key={conv.username}
-                  className={`wa-contact ${activeChat === conv.username ? 'wa-contact--active' : ''}`}
+                  className={`cp-thread ${activeChat === conv.username ? 'is-active' : ''}`}
                   onClick={() => selectConversation(conv.username)}
                 >
-                  <div className="wa-avatar-wrap">
-                    {renderAvatar(conv.profilePictureUrl, conv.displayName || conv.username)}
-                    {conv.online && <span className="wa-online-badge" />}
-                  </div>
-                  <div className="wa-contact__info">
-                    <div className="wa-contact__row">
-                      <span className="wa-contact__name">{conv.displayName || conv.username}</span>
-                      {conv.lastMessageTime && <span className="wa-contact__time">{conv.lastMessageTime}</span>}
+                  <Avatar
+                    src={conv.profilePictureUrl}
+                    name={conv.displayName || conv.username}
+                    size="md"
+                    online={Boolean(conv.online)}
+                  />
+                  <div className="cp-thread__body">
+                    <div className="cp-thread__top">
+                      <span className="cp-thread__name">{conv.displayName || conv.username}</span>
+                      {conv.lastMessageTime && (
+                        <span className="cp-thread__time">{conv.lastMessageTime}</span>
+                      )}
                     </div>
-                    {conv.lastMessage && <p className="wa-contact__preview">{conv.lastMessage}</p>}
+                    <p className="cp-thread__preview">
+                      {conv.lastMessage || `@${conv.username}`}
+                    </p>
                   </div>
-                </div>
+                </button>
               ))
             )}
           </div>
         )}
       </aside>
 
-      {/* ─── CHAT PANEL ───────────────────────────── */}
-      <main className="wa-chat">
+      {/* ── MAIN CHAT STAGE ── */}
+      <main className="cp-stage">
         {!activeChat ? (
-          <div className="wa-chat__empty">
-            <svg viewBox="0 0 303 172" width="250" fill="none" opacity="0.3">
-              <circle cx="151.5" cy="76" r="60" fill="#2a3942"/>
-              <path fill="#8696a0" d="M151.5 40c-19.9 0-36 16.1-36 36s16.1 36 36 36 36-16.1 36-36-16.1-36-36-36zm0 64c-15.5 0-28-12.5-28-28s12.5-28 28-28 28 12.5 28 28-12.5 28-28 28z"/>
-            </svg>
-            <h2>ChatPulse Web</h2>
-            <p>Search for a user and start a private conversation</p>
-            {connError && <p className="wa-chat__conn-err">{connError}</p>}
-            {!connected && !connError && <p className="wa-chat__conn-status">Connecting…</p>}
+          <div className="cp-empty-stage">
+            <div className="cp-empty-stage__card">
+              <div className="cp-empty-stage__icon">
+                <PulseLogo size={48} />
+              </div>
+              <h2>Welcome to Pro-Chat, {selfName}</h2>
+              <p>
+                Select an existing thread from the sidebar or search for any user by username to
+                start a real-time private conversation.
+              </p>
+              <div className={`cp-empty-stage__pill ${connected ? 'is-online' : connError ? 'is-error' : ''}`}>
+                <span className="cp-status-chip__dot" />
+                {connected
+                  ? 'WebSocket connected & ready'
+                  : connError || 'Establishing WebSocket connection…'}
+              </div>
+            </div>
           </div>
         ) : (
           <>
-            {/* Chat Header — click to view contact profile */}
-            <div className="wa-chat__header">
-              <button className="wa-icon-btn wa-back-btn" onClick={(e) => { e.stopPropagation(); setActiveChat(null); setShowContactProfile(false); }}>
-                <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
-                  <path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/>
-                </svg>
-              </button>
-              <div className="wa-chat__header-clickable" onClick={() => openContactProfile(activeChat)} style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '12px', flex: 1, minWidth: 0 }}>
-                {(() => {
-                  const conv = getConvData(activeChat);
-                  return renderAvatar(conv?.profilePictureUrl, conv?.displayName || activeChat);
-                })()}
-                <div className="wa-chat__header-info">
-                  <span className="wa-chat__header-name">
-                    {getConvData(activeChat)?.displayName || activeChat}
-                  </span>
-                  <span className="wa-chat__header-status">
-                    {getConvData(activeChat)?.online ? 'online' : connected ? 'offline' : 'connecting…'}
-                  </span>
-                </div>
+            <header className="cp-stage__header">
+              <div className="cp-stage__header-left">
+                <button
+                  type="button"
+                  className="cp-icon-btn cp-back-btn"
+                  onClick={() => {
+                    setActiveChat(null);
+                    setShowContactProfile(false);
+                  }}
+                  aria-label="Back to conversations"
+                >
+                  <IconArrowLeft size={20} />
+                </button>
+
+                <button
+                  type="button"
+                  className="cp-stage__contact-btn"
+                  onClick={() => openContactProfile(activeChat)}
+                >
+                  <Avatar
+                    src={activeConv?.profilePictureUrl}
+                    name={activeConv?.displayName || activeChat}
+                    size="md"
+                    online={Boolean(activeConv?.online)}
+                  />
+                  <div className="cp-stage__contact-meta">
+                    <span className="cp-stage__contact-name">
+                      {activeConv?.displayName || activeChat}
+                    </span>
+                    <span className="cp-stage__contact-sub">
+                      @{activeChat} ·{' '}
+                      <span className={activeConv?.online ? 'cp-text-online' : ''}>
+                        {activeConv?.online ? 'Online' : connected ? 'Offline' : 'Connecting…'}
+                      </span>
+                    </span>
+                  </div>
+                </button>
               </div>
-            </div>
 
-            {connError && <div className="wa-chat__error-bar">{connError}</div>}
+              <button
+                type="button"
+                className={`cp-icon-btn ${showContactProfile ? 'is-active' : ''}`}
+                onClick={() => openContactProfile(activeChat)}
+                title="Contact details"
+                aria-label="Contact details"
+              >
+                <IconInfo size={19} />
+              </button>
+            </header>
 
-            {/* Messages */}
-            <div className="wa-chat__messages">
+            {connError && <div className="cp-banner-error">{connError}</div>}
+
+            <div className="cp-stream">
               {loadingMessages ? (
-                <div className="wa-chat__no-msg"><p>Loading messages…</p></div>
+                <div className="cp-stream__state">
+                  <span className="cp-spinner cp-spinner--accent" />
+                  <span>Loading conversation…</span>
+                </div>
               ) : messages.length === 0 ? (
-                <div className="wa-chat__no-msg"><p>No messages yet. Say hello! 👋</p></div>
+                <div className="cp-stream__state cp-stream__state--empty">
+                  <Avatar
+                    src={activeConv?.profilePictureUrl}
+                    name={activeConv?.displayName || activeChat}
+                    size="lg"
+                  />
+                  <h3>Start a conversation with {activeConv?.displayName || activeChat}</h3>
+                  <p>Messages are delivered in real time. Say hello below!</p>
+                </div>
               ) : (
-                messages.map((msg, i) => {
-                  const isSelf = msg.senderUsername === user?.userName;
-                  return (
-                    <div key={i} className={`wa-msg ${isSelf ? 'wa-msg--out' : 'wa-msg--in'}`}>
-                      <div className="wa-msg__bubble">
-                        <span className="wa-msg__text">{msg.message}</span>
-                        <span className="wa-msg__time">{msg.timestamp || ''}</span>
+                <div className="cp-messages">
+                  {messages.map((msg, i) => {
+                    const isSelf = msg.senderUsername === user?.userName;
+                    const prevMsg = i > 0 ? messages[i - 1] : null;
+                    const nextMsg = i < messages.length - 1 ? messages[i + 1] : null;
+                    const samePrev = prevMsg && prevMsg.senderUsername === msg.senderUsername;
+                    const sameNext = nextMsg && nextMsg.senderUsername === msg.senderUsername;
+
+                    return (
+                      <div
+                        key={`${msg.timestamp || i}-${i}`}
+                        className={[
+                          'cp-msg',
+                          isSelf ? 'cp-msg--out' : 'cp-msg--in',
+                          samePrev ? 'is-cont-prev' : '',
+                          sameNext ? 'is-cont-next' : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' ')}
+                      >
+                        <div className="cp-msg__bubble">
+                          <p className="cp-msg__text">{msg.message}</p>
+                          {msg.timestamp && <span className="cp-msg__time">{msg.timestamp}</span>}
+                        </div>
                       </div>
-                    </div>
-                  );
-                })
+                    );
+                  })}
+                  <div ref={messagesEndRef} />
+                </div>
               )}
-              <div ref={messagesEndRef} />
             </div>
 
-            {/* Input */}
-            <div className="wa-chat__footer">
-              <form className="wa-chat__input-row" onSubmit={handleSend}>
-                <input ref={inputRef} type="text"
-                  placeholder={connected ? 'Type a message' : 'Connecting…'}
-                  value={inputMsg} onChange={(e) => setInputMsg(e.target.value)}
-                  disabled={!connected} autoComplete="off" maxLength={2000} />
-                <button type="submit" disabled={!connected || !inputMsg.trim()} title="Send" className="wa-send-btn">
-                  <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
-                    <path d="M1.1 21.757l22.7-9.73L1.1 2.3l.01 7.57 16.19 2.16L1.11 14.19z"/>
-                  </svg>
+            <footer className="cp-composer-wrap">
+              <form className="cp-composer" onSubmit={handleSend}>
+                <input
+                  ref={inputRef}
+                  type="text"
+                  placeholder={connected ? `Message ${activeConv?.displayName || activeChat}…` : 'Waiting for connection…'}
+                  value={inputMsg}
+                  onChange={(e) => setInputMsg(e.target.value)}
+                  disabled={!connected}
+                  autoComplete="off"
+                  maxLength={2000}
+                />
+                {inputMsg.length > 1600 && (
+                  <span className="cp-composer__count">{inputMsg.length}/2000</span>
+                )}
+                <button
+                  type="submit"
+                  className="cp-send-btn"
+                  disabled={!connected || !inputMsg.trim()}
+                  title="Send message"
+                  aria-label="Send message"
+                >
+                  <IconSend size={18} />
                 </button>
               </form>
-            </div>
+            </footer>
           </>
         )}
       </main>
 
-      {/* ─── CONTACT PROFILE PANEL (right side) ──── */}
+      {/* ── CONTACT INSPECTOR DRAWER ── */}
       {showContactProfile && (
-        <aside className="wa-contact-panel">
-          <div className="wa-profile-panel__header">
-            <button className="wa-icon-btn" onClick={() => setShowContactProfile(false)}>
-              <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
-                <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
-              </svg>
+        <aside className="cp-drawer" aria-label="Contact details">
+          <div className="cp-drawer__header">
+            <h2>Contact Info</h2>
+            <button
+              type="button"
+              className="cp-icon-btn"
+              onClick={() => setShowContactProfile(false)}
+              aria-label="Close contact info"
+            >
+              <IconClose size={18} />
             </button>
-            <span>Contact Info</span>
           </div>
-          <div className="wa-profile-panel__body">
+          <div className="cp-drawer__body">
             {contactProfileLoading ? (
-              <div className="wa-sidebar__empty">Loading…</div>
+              <div className="cp-list__empty">
+                <span className="cp-spinner cp-spinner--accent" />
+                <span>Loading profile…</span>
+              </div>
             ) : contactProfile ? (
               <>
-                <div className="wa-profile-panel__avatar">
-                  {contactProfile.profilePictureUrl
-                    ? <img src={contactProfile.profilePictureUrl} alt={contactProfile.username} />
-                    : <div className="wa-avatar wa-avatar--large">{getInitial(contactProfile.displayName || contactProfile.username)}</div>
-                  }
+                <div className="cp-profile-hero">
+                  <Avatar
+                    src={contactProfile.profilePictureUrl}
+                    name={contactProfile.displayName || contactProfile.username}
+                    size="xl"
+                    online={Boolean(getConvData(contactProfile.username)?.online)}
+                  />
+                  <h3>{contactProfile.displayName || contactProfile.username}</h3>
+                  <span className="cp-handle">@{contactProfile.username}</span>
                 </div>
-                <div className="wa-profile-panel__info">
-                  <div className="wa-profile-info-row">
-                    <span className="wa-profile-info-label">Display Name</span>
-                    <span className="wa-profile-info-value">{contactProfile.displayName || '—'}</span>
+
+                <div className="cp-info-cards">
+                  <div className="cp-info-card">
+                    <span className="cp-info-card__label">About</span>
+                    <p className="cp-info-card__value">{contactProfile.bio || 'No bio added yet.'}</p>
                   </div>
-                  <div className="wa-profile-info-row">
-                    <span className="wa-profile-info-label">Username</span>
-                    <span className="wa-profile-info-value">@{contactProfile.username}</span>
+                  <div className="cp-info-card">
+                    <span className="cp-info-card__label">Email</span>
+                    <p className="cp-info-card__value">{contactProfile.email || '—'}</p>
                   </div>
-                  <div className="wa-profile-info-row">
-                    <span className="wa-profile-info-label">Email</span>
-                    <span className="wa-profile-info-value">{contactProfile.email || '—'}</span>
-                  </div>
-                  <div className="wa-profile-info-row">
-                    <span className="wa-profile-info-label">Bio</span>
-                    <span className="wa-profile-info-value">{contactProfile.bio || '—'}</span>
-                  </div>
-                  <div className="wa-profile-info-row">
-                    <span className="wa-profile-info-label">Joined</span>
-                    <span className="wa-profile-info-value">
-                      {contactProfile.createdAt ? new Date(contactProfile.createdAt).toLocaleDateString() : '—'}
-                    </span>
+                  <div className="cp-info-card">
+                    <span className="cp-info-card__label">Member Since</span>
+                    <p className="cp-info-card__value">
+                      {contactProfile.createdAt
+                        ? new Date(contactProfile.createdAt).toLocaleDateString(undefined, {
+                            year: 'numeric',
+                            month: 'short',
+                            day: 'numeric',
+                          })
+                        : '—'}
+                    </p>
                   </div>
                 </div>
               </>
             ) : (
-              <div className="wa-sidebar__empty">User not found</div>
+              <div className="cp-list__empty">User details unavailable</div>
             )}
           </div>
         </aside>
+      )}
+
+      {/* ── SELF PROFILE MODAL ── */}
+      {showProfile && (
+        <div
+          className="cp-modal-backdrop"
+          onClick={() => setShowProfile(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Your profile"
+        >
+          <div className="cp-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="cp-modal__header">
+              <h2>Your Profile</h2>
+              <button
+                type="button"
+                className="cp-icon-btn"
+                onClick={() => setShowProfile(false)}
+                aria-label="Close profile"
+              >
+                <IconClose size={18} />
+              </button>
+            </div>
+
+            <div className="cp-modal__body">
+              <div className="cp-profile-hero">
+                <Avatar
+                  src={editingProfile ? profileForm.profilePictureUrl : profile?.profilePictureUrl}
+                  name={(editingProfile ? profileForm.displayName : profile?.displayName) || user?.userName}
+                  size="xl"
+                  isSelf
+                />
+                {!editingProfile && (
+                  <>
+                    <h3>{profile?.displayName || user?.userName}</h3>
+                    <span className="cp-handle">@{profile?.username || user?.userName}</span>
+                  </>
+                )}
+              </div>
+
+              {editingProfile ? (
+                <form className="cp-form" onSubmit={saveProfile}>
+                  {profileError && <div className="cp-alert cp-alert--error">{profileError}</div>}
+
+                  <div className="cp-field">
+                    <label htmlFor="prof-display">Display Name</label>
+                    <input
+                      id="prof-display"
+                      type="text"
+                      maxLength={100}
+                      value={profileForm.displayName}
+                      onChange={(e) =>
+                        setProfileForm({ ...profileForm, displayName: e.target.value })
+                      }
+                      placeholder="Your display name"
+                    />
+                  </div>
+
+                  <div className="cp-field">
+                    <label htmlFor="prof-bio">Bio</label>
+                    <textarea
+                      id="prof-bio"
+                      maxLength={250}
+                      rows={3}
+                      value={profileForm.bio}
+                      onChange={(e) => setProfileForm({ ...profileForm, bio: e.target.value })}
+                      placeholder="Tell others a little about yourself"
+                    />
+                  </div>
+
+                  <div className="cp-field">
+                    <label htmlFor="prof-pic">Avatar Image URL</label>
+                    <input
+                      id="prof-pic"
+                      type="url"
+                      value={profileForm.profilePictureUrl}
+                      onChange={(e) =>
+                        setProfileForm({ ...profileForm, profilePictureUrl: e.target.value })
+                      }
+                      placeholder="https://example.com/avatar.jpg"
+                    />
+                  </div>
+
+                  <div className="cp-modal__actions">
+                    <button
+                      type="button"
+                      className="cp-btn cp-btn--ghost"
+                      onClick={() => setEditingProfile(false)}
+                    >
+                      Cancel
+                    </button>
+                    <button type="submit" className="cp-btn cp-btn--primary" disabled={profileSaving}>
+                      {profileSaving ? 'Saving…' : 'Save Changes'}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  <div className="cp-info-cards">
+                    <div className="cp-info-card">
+                      <span className="cp-info-card__label">Bio</span>
+                      <p className="cp-info-card__value">{profile?.bio || 'No bio added yet.'}</p>
+                    </div>
+                    <div className="cp-info-card">
+                      <span className="cp-info-card__label">Email</span>
+                      <p className="cp-info-card__value">{profile?.email || user?.email || '—'}</p>
+                    </div>
+                    {profile?.createdAt && (
+                      <div className="cp-info-card">
+                        <span className="cp-info-card__label">Joined</span>
+                        <p className="cp-info-card__value">
+                          {new Date(profile.createdAt).toLocaleDateString(undefined, {
+                            year: 'numeric',
+                            month: 'short',
+                            day: 'numeric',
+                          })}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="cp-modal__actions cp-modal__actions--single">
+                    <button
+                      type="button"
+                      className="cp-btn cp-btn--primary cp-btn--lg"
+                      onClick={startEditing}
+                    >
+                      <IconEdit size={16} />
+                      <span>Edit Profile</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
